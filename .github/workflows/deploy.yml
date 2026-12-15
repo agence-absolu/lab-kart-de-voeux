@@ -57,15 +57,32 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends sshpass
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
+
+          if [ -z "$HOST" ]; then
+            echo "::error::Le secret LAB_SSH_HOST est vide." >&2
+            exit 1
+          fi
+
           # Épingler l'empreinte quand elle est fournie ; sinon la relever au
           # premier contact. L'épinglage est préférable : sans lui, ce premier
           # contact est cru sur parole.
           if [ -n "$KNOWN_HOSTS" ]; then
             printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           else
-            ssh-keyscan -H "$HOST" > ~/.ssh/known_hosts 2>/dev/null
+            # Les erreurs de ssh-keyscan sont gardées : un fichier vide ferait
+            # échouer toutes les connexions suivantes sur un « Host key
+            # verification failed » qui ne dit pas d'où il vient.
+            ssh-keyscan -H "$HOST" > ~/.ssh/known_hosts || true
           fi
           chmod 600 ~/.ssh/known_hosts
+
+          if [ ! -s ~/.ssh/known_hosts ]; then
+            echo "::error::Aucune empreinte relevée pour « $HOST » : hôte" \
+                 "injoignable, nom erroné, ou SSH sur un autre port que 22." >&2
+            exit 1
+          fi
+          echo "Empreintes relevées :"
+          ssh-keygen -lf ~/.ssh/known_hosts
 
       - name: Envoi vers le lab
         env:
@@ -78,13 +95,34 @@ jobs:
           # redéployé sans les emporter. Le rangement ne se voit pas dans l'URL,
           # le hub sert lab-projects/<slug>/ sur /<slug>/.
           TARGET: lab.agence-absolu.com/lab-projects/${{ steps.meta.outputs.slug }}
+          # Les mêmes options pour les trois connexions, y compris celle que
+          # rsync ouvre de son côté.
+          SSH_OPTS: -o ConnectTimeout=20
         run: |
-          sshpass -e ssh "$USER_SSH@$HOST" "mkdir -p '$TARGET'"
+          # Première connexion : c'est elle qui dira si l'identifiant ou le mot
+          # de passe ne passent pas. `ssh` rend 255 pour tout échec qui lui est
+          # propre — la commande distante n'a alors jamais été lancée.
+          if ! sshpass -e ssh $SSH_OPTS "$USER_SSH@$HOST" "mkdir -p '$TARGET'"; then
+            echo "::error::Connexion SSH refusée pour « $USER_SSH@$HOST »." \
+                 "Vérifier LAB_SSH_USER et LAB_SSH_PASSWORD." >&2
+            exit 1
+          fi
           # L'authentification Apache veut un chemin absolu vers le fichier de
           # mots de passe, que seul le serveur connaît : on le lui demande, et
           # on l'inscrit dans le .htaccess juste avant l'envoi.
-          ABS=$(sshpass -e ssh "$USER_SSH@$HOST" "cd '$TARGET' && pwd")
+          ABS=$(sshpass -e ssh $SSH_OPTS "$USER_SSH@$HOST" "cd '$TARGET' && pwd")
+          if [ -z "$ABS" ]; then
+            echo "::error::Chemin absolu de « $TARGET » introuvable sur le serveur." >&2
+            exit 1
+          fi
           sed -i "s|__AUTH_USER_FILE__|$ABS/.htpasswd|" dist/.htaccess
+
+          # rsync lance ssh lui-même : sshpass doit habiller ce ssh-là, pas
+          # rsync. Sous la forme `sshpass -e rsync`, sshpass n'est parent que de
+          # rsync et ne voit jamais l'invite de mot de passe — la connexion est
+          # refusée avant d'être établie, et rsync remonte le 255 de ssh.
+          #
           # --delete purge les bundles de la version précédente ; les noms étant
           # empreintés, les nouveaux fichiers sont en place avant leur retrait.
-          sshpass -e rsync -az --delete dist/ "$USER_SSH@$HOST:$TARGET/"
+          rsync -az --delete -e "sshpass -e ssh $SSH_OPTS" \
+            dist/ "$USER_SSH@$HOST:$TARGET/"
