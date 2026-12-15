@@ -507,30 +507,21 @@ src/
 
 ## Accès et déploiement
 
-La démo est servie sous `/kart-de-voeux/`, fermée par une authentification
-Apache. Le contrôle est fait par le serveur, avant que le moindre fichier ne
-parte — modèles et vidéos compris. Identifiant `kart`, mot de passe `lmwr`.
-
-`public/.htaccess` et `public/.htpasswd` sont copiés tels quels dans `dist/` par
-Vite. Le mot de passe n'est stocké qu'en bcrypt ; pour changer le couple :
-
-```sh
-htpasswd -nbB <identifiant> <mot de passe>
-```
-
-et reporter la ligne dans `public/.htpasswd`. L'empreinte est versionnée dans un
-dépôt public : la barrière garde la démo hors du public avant l'envoi des vœux,
-elle ne protège rien de sensible. `AuthUserFile` veut un chemin absolu, que seul
-le serveur connaît : le `.htaccess` porte le marqueur `__AUTH_USER_FILE__`, que
-le workflow remplace par le chemin relevé en SSH juste avant l'envoi. Apache refuse de
-servir les deux fichiers lui-même.
-
 Un push sur `main` déclenche `.github/workflows/deploy.yml` : build avec
 `BASE_PATH=/<nom npm>/`, puis rsync de `dist/` vers le lab. Le préfixe est lu
 par `vite.config.js` pour les bundles, les feuilles de style et le gabarit, et
 par `core/asset.js` pour les fichiers chargés en JavaScript (modèles, textures,
-sons, vidéos) — que Vite ne réécrit pas. Les secrets `LAB_SSH_*` sont à créer
-dans Settings › Secrets and variables › Actions.
+sons, vidéos) — que Vite ne réécrit pas.
+
+La démo est fermée par le mot de passe du hub : le workflow dépose dans
+`dist/.access` l'empreinte scrypt du secret `LAB_PAGE_PASSWORD`, que le hub lit
+sans jamais la servir. Le hub demande alors un identifiant — libre, il n'est pas
+vérifié — et ce mot de passe. Sans le secret, pas de fichier `.access`, et la
+démo est publique.
+
+Secrets à créer dans Settings › Secrets and variables › Actions : `LAB_SSH_HOST`,
+`LAB_SSH_USER`, `LAB_SSH_PASSWORD`, `LAB_PAGE_PASSWORD`, et facultativement
+`LAB_SSH_KNOWN_HOSTS` pour épingler l'empreinte du serveur.
 
 ## Réglages utiles
 

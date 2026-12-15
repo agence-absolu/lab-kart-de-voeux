@@ -7,16 +7,15 @@
 # Générique : le dossier de destination se déduit du nom npm du projet, ce
 # fichier se recopie donc tel quel dans la démo suivante.
 #
-# L'accès à la démo est fermé par une authentification Apache : public/.htaccess
-# et public/.htpasswd sont copiés dans dist/ par Vite, et le chemin absolu du
-# second est renseigné ici même (voir l'étape d'envoi).
-#
 # Secrets à créer (Settings › Secrets and variables › Actions) :
 #   LAB_SSH_HOST         hôte SSH (…ssh.hosting-ik.com)
 #   LAB_SSH_USER         compte SSH
 #   LAB_SSH_PASSWORD     mot de passe
 #   LAB_SSH_KNOWN_HOSTS  facultatif — sortie de `ssh-keyscan <hôte>`, pour
 #                        épingler l'empreinte du serveur (voir plus bas)
+#   LAB_PAGE_PASSWORD    facultatif, secret du dépôt — protège la démo par mot
+#                        de passe (le hub demande alors identifiant et mot de
+#                        passe ; l'identifiant est libre)
 
 name: Déploiement lab
 
@@ -46,9 +45,30 @@ jobs:
 
       - run: npm ci
 
-      # Le hub sert la démo sous /<slug>/ : vite.config.js lit BASE_PATH pour
-      # préfixer les URL des bundles et des fichiers de public/.
+      # vite.config.js lit BASE_PATH pour préfixer les URL des bundles, des
+      # feuilles de style et du gabarit ; core/asset.js s'en sert pour les
+      # fichiers chargés en JavaScript, que Vite ne réécrit pas.
       - run: BASE_PATH="/${{ steps.meta.outputs.slug }}/" npm run build
+
+      # Mot de passe : seule son empreinte scrypt part sur le serveur, dans
+      # dist/.access, fichier caché que le hub lit sans jamais le servir. Sans
+      # secret, pas de fichier : la démo est publique (et --delete retire un
+      # .access précédent).
+      - name: Accès protégé
+        env:
+          LAB_PAGE_PASSWORD: ${{ secrets.LAB_PAGE_PASSWORD }}
+        run: |
+          if [ -z "$LAB_PAGE_PASSWORD" ]; then
+            echo "Pas de LAB_PAGE_PASSWORD : démo publique."
+            exit 0
+          fi
+          node -e '
+            const { randomBytes, scryptSync } = require("node:crypto");
+            const salt = randomBytes(16);
+            const hash = scryptSync(process.env.LAB_PAGE_PASSWORD, salt, 32);
+            require("node:fs").writeFileSync("dist/.access", `scrypt$${salt.toString("base64")}$${hash.toString("base64")}\n`);
+          '
+          echo "Démo protégée par mot de passe."
 
       - name: Connaître le serveur
         env:
@@ -57,32 +77,15 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends sshpass
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
-
-          if [ -z "$HOST" ]; then
-            echo "::error::Le secret LAB_SSH_HOST est vide." >&2
-            exit 1
-          fi
-
           # Épingler l'empreinte quand elle est fournie ; sinon la relever au
           # premier contact. L'épinglage est préférable : sans lui, ce premier
           # contact est cru sur parole.
           if [ -n "$KNOWN_HOSTS" ]; then
             printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           else
-            # Les erreurs de ssh-keyscan sont gardées : un fichier vide ferait
-            # échouer toutes les connexions suivantes sur un « Host key
-            # verification failed » qui ne dit pas d'où il vient.
-            ssh-keyscan -H "$HOST" > ~/.ssh/known_hosts || true
+            ssh-keyscan -H "$HOST" > ~/.ssh/known_hosts 2>/dev/null
           fi
           chmod 600 ~/.ssh/known_hosts
-
-          if [ ! -s ~/.ssh/known_hosts ]; then
-            echo "::error::Aucune empreinte relevée pour « $HOST » : hôte" \
-                 "injoignable, nom erroné, ou SSH sur un autre port que 22." >&2
-            exit 1
-          fi
-          echo "Empreintes relevées :"
-          ssh-keygen -lf ~/.ssh/known_hosts
 
       - name: Envoi vers le lab
         env:
@@ -95,34 +98,8 @@ jobs:
           # redéployé sans les emporter. Le rangement ne se voit pas dans l'URL,
           # le hub sert lab-projects/<slug>/ sur /<slug>/.
           TARGET: lab.agence-absolu.com/lab-projects/${{ steps.meta.outputs.slug }}
-          # Les mêmes options pour les trois connexions, y compris celle que
-          # rsync ouvre de son côté.
-          SSH_OPTS: -o ConnectTimeout=20
         run: |
-          # Première connexion : c'est elle qui dira si l'identifiant ou le mot
-          # de passe ne passent pas. `ssh` rend 255 pour tout échec qui lui est
-          # propre — la commande distante n'a alors jamais été lancée.
-          if ! sshpass -e ssh $SSH_OPTS "$USER_SSH@$HOST" "mkdir -p '$TARGET'"; then
-            echo "::error::Connexion SSH refusée pour « $USER_SSH@$HOST »." \
-                 "Vérifier LAB_SSH_USER et LAB_SSH_PASSWORD." >&2
-            exit 1
-          fi
-          # L'authentification Apache veut un chemin absolu vers le fichier de
-          # mots de passe, que seul le serveur connaît : on le lui demande, et
-          # on l'inscrit dans le .htaccess juste avant l'envoi.
-          ABS=$(sshpass -e ssh $SSH_OPTS "$USER_SSH@$HOST" "cd '$TARGET' && pwd")
-          if [ -z "$ABS" ]; then
-            echo "::error::Chemin absolu de « $TARGET » introuvable sur le serveur." >&2
-            exit 1
-          fi
-          sed -i "s|__AUTH_USER_FILE__|$ABS/.htpasswd|" dist/.htaccess
-
-          # rsync lance ssh lui-même : sshpass doit habiller ce ssh-là, pas
-          # rsync. Sous la forme `sshpass -e rsync`, sshpass n'est parent que de
-          # rsync et ne voit jamais l'invite de mot de passe — la connexion est
-          # refusée avant d'être établie, et rsync remonte le 255 de ssh.
-          #
+          sshpass -e ssh "$USER_SSH@$HOST" "mkdir -p '$TARGET'"
           # --delete purge les bundles de la version précédente ; les noms étant
           # empreintés, les nouveaux fichiers sont en place avant leur retrait.
-          rsync -az --delete -e "sshpass -e ssh $SSH_OPTS" \
-            dist/ "$USER_SSH@$HOST:$TARGET/"
+          sshpass -e rsync -az --delete dist/ "$USER_SSH@$HOST:$TARGET/"
