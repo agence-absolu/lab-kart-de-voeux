@@ -9,11 +9,26 @@ export const ENGINE = {
   /**
    * Niveau de référence du moteur, avant la modulation par la vitesse. Réglé
    * assez bas pour que le ronron se tienne sous les panneaux sans les couvrir.
+   * La boucle est gravée avec sa dynamique d'origine, bien plus discrète que
+   * celle d'avant : le niveau de référence la rattrape ici plutôt que dans le
+   * fichier, pour ne pas écraser le son à l'encodage.
    */
-  volume: 0.18,
+  volume: 0.25,
   /** Vitesse de lecture au ralenti, puis à plein régime. */
   pitchIdle: 0.8,
-  pitchFull: 3,
+  pitchFull: 2.61,
+  /**
+   * Courbure de la montée en régime. À 1 le régime suivrait la vitesse tout
+   * droit ; au-dessus, il traîne dans le bas et ne se donne qu'au bout — il
+   * faut s'acharner sur la molette pour entendre le haut du compte-tours.
+   */
+  pitchCurve: 6,
+  /**
+   * Vitesse à laquelle le régime rattrape sa cible, en fractions par seconde.
+   * C'est l'inertie du moteur : basse, le kart prend ses tours lentement et
+   * les garde un instant après qu'on a lâché.
+   */
+  pitchLag: 1.1,
   /** Part du niveau qui reste au ralenti : le reste suit la vitesse. */
   floor: 0.55,
 }
@@ -72,10 +87,13 @@ export class Engine {
     }
     if (!this.audio.isPlaying) this.audio.play()
 
-    const target = THREE.MathUtils.lerp(ENGINE.pitchIdle, ENGINE.pitchFull, speed)
+    // Le régime ne suit pas la vitesse au pas : il la suit courbée, pour que
+    // le haut du compte-tours se mérite.
+    const revs = Math.pow(THREE.MathUtils.clamp(speed, 0, 1), ENGINE.pitchCurve)
+    const target = THREE.MathUtils.lerp(ENGINE.pitchIdle, ENGINE.pitchFull, revs)
     // La vitesse de lecture est rattrapée, jamais posée d'un coup : le
     // défilement peut s'arrêter net sous le doigt, pas un moteur.
-    this.rate += (target - this.rate) * Math.min(1, dt * 4)
+    this.rate += (target - this.rate) * Math.min(1, dt * ENGINE.pitchLag)
     this.audio.setPlaybackRate(this.rate)
     this.audio.setVolume(level)
   }

@@ -32,6 +32,8 @@ export async function buildGui(listener, billboards) {
     fadeFrom: AUDIO.fadeFrom,
     engineVolume: ENGINE.volume,
     enginePitchFull: ENGINE.pitchFull,
+    enginePitchCurve: ENGINE.pitchCurve,
+    enginePitchLag: ENGINE.pitchLag,
     crateLead: CRATES.lead,
     burstSpread: BURST.spread,
     burstLife: BURST.life,
@@ -103,6 +105,14 @@ export async function buildGui(listener, billboards) {
     .name('Régime max (×)')
     .onChange((value) => { ENGINE.pitchFull = value })
 
+  engine.add(settings, 'enginePitchCurve', 1, 6, 0.1)
+    .name('Dureté de la montée')
+    .onChange((value) => { ENGINE.pitchCurve = value })
+
+  engine.add(settings, 'enginePitchLag', 0.3, 6, 0.1)
+    .name('Inertie du moteur')
+    .onChange((value) => { ENGINE.pitchLag = value })
+
   const volume = gui.add(settings, 'volume', 0, 1, 0.01)
     .name('Volume général')
     .onChange((value) => listener.setMasterVolume(value))
@@ -136,6 +146,8 @@ async function copy(gui, settings) {
     grainSize: settings.grainSize,
     engineVolume: settings.engineVolume,
     enginePitchFull: settings.enginePitchFull,
+    enginePitchCurve: settings.enginePitchCurve,
+    enginePitchLag: settings.enginePitchLag,
     volume: settings.volume,
   }, null, 2)
 
