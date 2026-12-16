@@ -12,27 +12,34 @@ export const HAZE = '#dceaf2'
 export const SKY = HORIZON
 
 /**
- * Vitesse — normalisée, 1 au plein régime — à partir de laquelle la ruée se
- * charge, et celle où elle se charge à plein. En deçà, l'effet se vide : ce
- * n'est pas un voile permanent, mais la récompense d'un effort tenu.
- */
-const RUSH = { from: 0.62, to: 1.25 }
-/**
- * La patience de l'effet, en secondes de vitesse soutenue.
+ * Frénésie — l'acharnement sur la molette, mesuré par `Scroll` — à partir de
+ * laquelle la ruée se montre, et celle où elle s'ouvre en grand. En deçà,
+ * rien : ce n'est pas un voile permanent, mais la récompense d'un effort.
  *
- * Rien ne se montre avant `onset` : il faut d'abord tenir le plein régime
- * quatre secondes durant. Le tunnel ne s'ouvre en grand qu'à `full`, soit
- * après un long moment à pousser — et il retombe en `release`, dès que le
- * défilement mollit. L'effet est donc lent à venir et prompt à partir : c'est
- * ce déséquilibre qui en fait un seuil franchi plutôt qu'un filtre.
+ * C'est bien la frénésie et non l'allure qui commande. L'inertie de Lenis
+ * tient le kart à plein régime longtemps après le dernier geste : récompenser
+ * la vitesse, c'était récompenser le fait d'attendre. Ici, l'effet répond à
+ * ce que l'utilisateur fait de ses doigts, et retombe dès qu'il s'arrête.
  */
-const RUSH_HOLD = { onset: 4, full: 9, release: 0.9 }
+const RUSH = { from: 0.45, to: 1 }
+/**
+ * Attaque et retombée de l'effet, en secondes.
+ *
+ * L'attaque est courte : l'acharnement doit payer tout de suite, sinon la
+ * récompense ne se rattache plus au geste. La retombée l'est un peu moins,
+ * pour que l'effet ne clignote pas entre deux coups de molette — la réserve
+ * de `Scroll`, elle, a déjà son propre temps de fuite.
+ */
+const RUSH_ATTACK = 0.12
+const RUSH_RELEASE = 0.4
 /**
  * Déformation maximale du tunnel, telle que la passe l'entend. Volontairement
  * retenue : à plein, la traînée mangeait les pourtours au point qu'on ne
  * lisait plus ni les panneaux ni le bord du bitume.
  */
 const RUSH_MAX = 0.45
+/** Plafond du ratio de pixels. Voir le constructeur. */
+const PIXEL_RATIO_MAX = 1.5
 /**
  * Distance du point de fuite devant le kart, en mètres. Assez rapproché pour
  * que l'entonnoir se resserre franchement, et pour qu'il reste sur le tracé
@@ -47,7 +54,10 @@ const RUSH_AHEAD = 7
 export class Stage {
   constructor(canvas) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+    // Le coût du rendu est celui d'une surface : passer de 2 à 1,5 retire 44 %
+    // des pixels, et la scène est en aplats — le cel-shading n'a pas de détail
+    // fin à perdre. C'est le levier de performance le plus franc.
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, PIXEL_RATIO_MAX))
     this.renderer.setSize(innerWidth, innerHeight)
     this.renderer.shadowMap.enabled = true
     // Ombres franches : un seul échantillon, donc pas de pénombre dégradée.
@@ -108,13 +118,14 @@ export class Stage {
 
     this._focus = new THREE.Vector3()
     this._centre = new THREE.Vector2(0.5, 0.5)
-    // Temps cumulé passé à pleine vitesse, en secondes : c'est lui, et non la
-    // vitesse du moment, qui commande la force du tunnel.
-    this._charge = 0
+    // Force du tunnel réellement appliquée : elle poursuit la consigne au lieu
+    // de la suivre à la lettre, pour ne pas hacher l'effet d'un geste à
+    // l'autre.
+    this._rush = 0
   }
 
   /**
-   * Règle le flou de bougé sur la vitesse tenue dans la durée.
+   * Règle le flou de bougé sur l'acharnement au scroll.
    *
    * Le point de fuite n'est pas le centre de l'image : c'est un point du
    * monde posé devant le kart, projeté à l'écran. En virage il glisse donc
@@ -122,23 +133,16 @@ export class Stage {
    *
    * @param {{position: THREE.Vector3, tangent: THREE.Vector3}} frame repère du
    *   circuit à l'aplomb du kart
-   * @param {number} speed vitesse normalisée, 1 au plein régime
+   * @param {number} frenzy acharnement sur la molette, de 0 à 1
    * @param {number} dt
    */
-  rush(frame, speed, dt) {
-    // La charge monte au rythme de la vitesse et se vide dix fois plus vite :
-    // un coup de molette isolé ne déclenche rien, un ralentissement rend
-    // l'image nette presque aussitôt.
-    const gate = THREE.MathUtils.smoothstep(speed, RUSH.from, RUSH.to)
-    const drain = (1 - gate) * (RUSH_HOLD.full / RUSH_HOLD.release)
-    this._charge = THREE.MathUtils.clamp(
-      this._charge + dt * (gate - drain), 0, RUSH_HOLD.full,
-    )
+  rush(frame, frenzy, dt) {
+    const wanted = THREE.MathUtils.smoothstep(frenzy, RUSH.from, RUSH.to) * RUSH_MAX
+    const chase = wanted > this._rush ? RUSH_ATTACK : RUSH_RELEASE
+    this._rush += (wanted - this._rush) * Math.min(1, dt / chase)
 
-    const strength = THREE.MathUtils.smoothstep(
-      this._charge, RUSH_HOLD.onset, RUSH_HOLD.full,
-    ) * RUSH_MAX
-    if (strength <= 0) {
+    const strength = this._rush
+    if (strength <= 0.002) {
       this.pipeline.setRush(0)
       return
     }
@@ -164,6 +168,7 @@ export class Stage {
   }
 
   render(time) {
+    this.pipeline.setTime(time)
     this.sky.update(time, this.camera)
     this.mountains.update(this.camera)
     this.greeting.update(time, this.camera)

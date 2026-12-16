@@ -21,10 +21,15 @@ const FULL_SPEED = 36
 /**
  * Plafond à 60 images par seconde. Sur un écran à 120 Hz, une image sur deux
  * est sautée : la balade n'y gagnerait rien et le post-process coûte cher.
- * La tolérance d'une milliseconde évite de retomber à 30 Hz sur un écran 60 Hz
- * dont les intervalles tremblent un peu.
+ *
+ * Le seuil est celui de 72 images par seconde, et non de 60 : il faut qu'il
+ * tombe franchement entre deux cadences d'écran. À 60 Hz tout juste, la
+ * moindre image arrivant une demi-milliseconde trop tôt était refusée, la
+ * suivante ne venait qu'à 33 ms, et on retombait net à 30 Hz. À 13,9 ms, un
+ * 60 Hz passe en entier même s'il tremble, et un 120 Hz saute toujours une
+ * image sur deux.
  */
-const FRAME_MS = 1000 / 60 - 1
+const FRAME_MS = 1000 / 72
 /**
  * Avance de la première caisse sur le panneau qu'elle suit, en fraction de
  * tour : de quoi voir le panneau passer avant que la caisse n'apparaisse.
@@ -153,12 +158,17 @@ function place(t, speed, dt = 0.016) {
 
   app.kart.update(frame, steer, dt, Math.min(1, speed))
   // Chaque caisse porte la couleur qu'elle donne : elle n'a qu'à la passer.
-  const taken = app.crates?.update(app.kart.object.position, dt)
+  // La direction et la vitesse lui servent à sauter un peu avant le contact,
+  // pour que l'explosion se joue devant le kart et non dans son dos.
+  const taken = app.crates?.update(
+    app.kart.object.position, dt, frame.tangent, speed * FULL_SPEED,
+  )
   if (taken) collect(taken)
   app.chase.update(t, frame, dt)
   app.billboards?.update(frame.position, dt, speed)
-  // Le point de fuite se lit sur la caméra : à régler après elle.
-  app.stage.rush(frame, speed, dt)
+  // Le point de fuite se lit sur la caméra : à régler après elle. Et c'est
+  // l'acharnement au scroll qui le commande, pas l'allure : voir `Scroll`.
+  app.stage.rush(frame, app.scroll.frenzy, dt)
   app.stage.followWithSun(frame.position)
 }
 

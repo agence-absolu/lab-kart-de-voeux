@@ -17,16 +17,28 @@ import { BRAND } from '../core/brand.js'
  */
 
 /** Nombre d'éclats par explosion. */
-const SHARDS = 22
-/** Durée de vie d'un éclat, en secondes. */
-const LIFE = 0.85
+const SHARDS = 28
 /** Taille d'un éclat, en mètres : la caisse fait 2,6 m d'arête. */
-const SIZE = 0.3
+const SIZE = 0.46
 /** Vitesse de projection, en mètres par seconde. */
-const SPEED = { min: 5.5, max: 11 }
+const SPEED = { min: 9, max: 18 }
 /** Poussée verticale ajoutée à la projection, et pesanteur qui la rattrape. */
-const LOFT = 3.4
+const LOFT = 5
 const GRAVITY = 14
+
+/**
+ * Ampleur et durée de la gerbe, modifiables à chaud depuis le lil-GUI.
+ *
+ * Ces deux-là ne se jugent qu'en roulant : l'explosion est vue de loin, de
+ * biais et au passage — une gerbe qui paraît franche à l'arrêt se réduit à
+ * trois confettis dès qu'on la croise à 36 m/s. `spread` dilate la gerbe,
+ * éclats compris ; `life` la fait durer, ce qui la laisse plus longtemps dans
+ * le champ pendant que la caméra la dépasse.
+ */
+export const BURST = {
+  spread: 1.6,
+  life: 1.2,
+}
 
 /**
  * Les teintes de l'éclat. Les trois livrées de la charte, et deux nuances
@@ -41,7 +53,7 @@ export class Burst {
   constructor(gradientMap) {
     this.group = new THREE.Group()
     this.group.visible = false
-    this.time = LIFE
+    this.time = Infinity
     this.shards = []
 
     // Deux formes, alternées : le cube se lit comme un morceau de la caisse,
@@ -99,7 +111,7 @@ export class Burst {
 
   /** @returns {boolean} vrai tant que l'explosion est à l'écran */
   get alive() {
-    return this.time < LIFE
+    return this.time < BURST.life
   }
 
   update(dt) {
@@ -124,18 +136,21 @@ export class Burst {
     // suspend, au lieu de s'étaler à vitesse constante.
     const travel = 1 - Math.exp(-4.5 * t)
     const fall = 0.5 * GRAVITY * t * t
-    const life = t / LIFE
+    const life = t / BURST.life
+    const spread = BURST.spread
 
     for (const shard of this.shards) {
       const { mesh, direction } = shard
       mesh.position.copy(direction)
-        .multiplyScalar((shard.speed * travel) / 4.5)
+        .multiplyScalar((shard.speed * travel * spread) / 4.5)
       mesh.position.y += LOFT * travel * 0.22 - fall
 
       mesh.rotation.set(shard.spin.x * t, shard.spin.y * t, shard.spin.z * t)
       // Les éclats enflent une fraction de seconde, puis se rétractent
       // jusqu'à disparaître : rien ne reste en suspens à la fin.
-      mesh.scale.setScalar(shard.scale * Math.sin(Math.min(1, life + 0.12) * Math.PI) * 1.2)
+      mesh.scale.setScalar(
+        shard.scale * spread * Math.sin(Math.min(1, life + 0.12) * Math.PI) * 1.2,
+      )
     }
 
     // L'effacement n'arrive qu'au dernier tiers : avant, la gerbe est franche.

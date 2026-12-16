@@ -122,6 +122,20 @@ s'étirent derrière, sans que le débit change. Jouer la bande son plus vite
 donnerait bien un son plus aigu, mais ce serait une lecture accélérée — et
 l'image s'emballerait avec.
 
+La vitesse radiale est obtenue en projetant la vitesse de l'auditeur sur l'axe
+qui le relie au panneau — relevée une seule fois par image, pour tous les
+panneaux. Dériver la distance reviendrait à soustraire deux longueurs voisines
+(quelques centimètres d'écart sur une trentaine de mètres) et demanderait un
+lissage lourd, qui se paie en retard pile au passage du panneau.
+
+Les panneaux étant fixes, la formule du Doppler se réduit à sa branche
+« auditeur mobile » : `f'/f = 1 − v_radiale / c`. Elle est linéaire, donc
+symétrique — s'éloigner descend exactement d'autant que s'approcher monte — et
+sans dénominateur qui puisse s'annuler. `AUDIO.pitchMax` n'est plus qu'un
+garde-fou. La célérité reste la vraie, 343 m/s ; l'exagération nécessaire à
+l'allure d'un kart passe par `AUDIO.dopplerLevel` (3,1 par défaut, soit « 3 fois
+la réalité »), qui multiplie la vitesse et non la physique.
+
 Web Audio ayant retiré le Doppler de son `PannerNode`, le décalage est fait
 par un `AudioWorklet` (`public/audio/doppler-processor.js`) : décalage de
 hauteur par ligne à retard, deux têtes de lecture en opposition de phase dont
@@ -537,8 +551,14 @@ Secrets à créer dans Settings › Secrets and variables › Actions : `LAB_SSH
 | Position de la caméra | `DISTANCE`, `HEIGHT`, `LOOK_AHEAD` — `core/ChaseCamera.js` |
 | Hauteur de découpe du drapeau | `FLAG_CUT` — `kart/Kart.js` |
 | Souplesse de la caméra en virage | `TURN_DAMPING`, `AIM_DAMPING`, `LOOK_AHEAD` — `core/ChaseCamera.js` |
+| Finesse du rendu (performance) | `PIXEL_RATIO_MAX` — `core/Stage.js` ; `FRAME_MS` — `main.js` |
 | Nombre, taille et recul des panneaux | `count` (appel dans `main.js`), `HEIGHT`, `MARGIN` — `track/Billboards.js` |
+| Avance du déclenchement des caisses | objet `CRATES` — `track/Crates.js`, ou le panneau lil-GUI |
+| Ampleur et durée de l'explosion | objet `BURST` — `track/Burst.js`, ou le panneau lil-GUI ; `SHARDS`, `SIZE`, `SPEED` — même fichier |
 | Distance d'extinction du haut-parleur | `HEARING_RADIUS` — `track/Billboards.js` |
+| Déclenchement du flou de vitesse | objet `FRENZY` — `core/Scroll.js`, ou le panneau lil-GUI ; `RUSH`, `RUSH_ATTACK`, `RUSH_RELEASE` — `core/Stage.js` |
+| Grain du flou | objet `GRAIN` — `core/CelPipeline.js`, ou le panneau lil-GUI |
+| Force et traînée du flou | `RUSH_MAX` — `core/Stage.js` ; `TAPS`, `TRAIL`, `STRETCH` — `core/CelPipeline.js` |
 | Portée et Doppler du son | objet `AUDIO` — `audio/Speaker.js`, ou le panneau lil-GUI |
 | Finesse du transpositeur | `GRAIN`, `DRY_BELOW` — `public/audio/doppler-processor.js` |
 | Plafond d'images par seconde | `FRAME_MS` — `main.js` |

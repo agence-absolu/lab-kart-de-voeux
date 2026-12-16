@@ -95,6 +95,9 @@ class Billboards {
     this._right = new THREE.Vector3()
     this._matrix = new THREE.Matrix4()
     this._world = new THREE.Vector3()
+    this._wasAt = new THREE.Vector3()
+    this._velocity = new THREE.Vector3()
+    this._placed = false
 
     this.screens = positions.map((position, i) => this._screen(position, i))
     this.update(new THREE.Vector3(), 0)
@@ -168,6 +171,16 @@ class Billboards {
   update(target, dt, speed = 0) {
     if (this.armed && !this.rolling && speed > 0) this._wake()
 
+    // La position et la vitesse de l'auditeur se lisent une fois pour tous les
+    // panneaux : c'est le même auditeur, et chaque haut-parleur n'a plus qu'à
+    // projeter cette vitesse sur son propre axe.
+    this.listener.getWorldPosition(this._world)
+    if (this._placed && dt > 0) {
+      this._velocity.subVectors(this._world, this._wasAt).divideScalar(dt)
+    }
+    this._wasAt.copy(this._world)
+    this._placed = true
+
     this.positions.forEach((position, i) => {
       this._facing.set(target.x - position.x, 0, target.z - position.z)
       // Kart pile au-dessus du pied : on garde l'orientation précédente.
@@ -195,8 +208,7 @@ class Billboards {
     }
     if (!near) return
 
-    this.listener.getWorldPosition(this._world)
-    screen.speaker.update(dt, this._world, screen.post.position)
+    screen.speaker.update(dt, this._world, screen.post.position, this._velocity)
   }
 }
 

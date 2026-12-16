@@ -121,13 +121,34 @@ const CelCompositeShader = {
  * L'effet vient après le trait, pas avant : le contour du cel-shading se fait
  * emporter avec le décor. Dans l'autre ordre, la passe de Sobel chercherait
  * des arêtes dans une image déjà floue et le trait partirait en lambeaux.
+ *
+ * La traînée est grenée, et cela sur deux plans : le pas d'échantillonnage est
+ * décalé d'un bruit propre à chaque pixel, ce qui fond les dix prises en un
+ * flou continu au lieu de dix fantômes, et un grain de pellicule est ajouté
+ * par-dessus. Les deux suivent la force de l'effet : la ruée se salit en
+ * montant, l'image au repos reste parfaitement propre.
  */
+/**
+ * Réglages du grain de la ruée, modifiables à chaud depuis le lil-GUI.
+ *
+ * `size` est la taille d'un grain en pixels d'écran : à 1 c'est un bruit par
+ * pixel, qui scintille et que la compression vidéo déteste ; au-delà, le bruit
+ * est échantillonné par blocs et prend le gros poivre d'une pellicule.
+ */
+export const GRAIN = {
+  amount: 0.21,
+  size: 1,
+}
+
 const RushShader = {
   uniforms: {
     tDiffuse:  { value: null },
     uCentre:   { value: new THREE.Vector2(0.5, 0.5) },
     uStrength: { value: 0 },
     uAspect:   { value: 1 },
+    uTime:     { value: 0 },
+    uGrain:      { value: 0 },
+    uGrainScale: { value: 1 },
   },
   vertexShader: /* glsl */`
     varying vec2 vUv;
@@ -141,6 +162,9 @@ const RushShader = {
     uniform vec2  uCentre;
     uniform float uStrength;
     uniform float uAspect;
+    uniform float uTime;
+    uniform float uGrain;
+    uniform float uGrainScale;
 
     varying vec2 vUv;
 
@@ -150,6 +174,11 @@ const RushShader = {
     const float TRAIL = 0.26;
     /** Étirement des pourtours vers l'extérieur : la déformation du tunnel. */
     const float STRETCH = 0.085;
+
+    /** Bruit blanc, un nombre entre 0 et 1 par point. */
+    float hash(vec2 p) {
+      return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+    }
 
     void main() {
       // L'écart au point de fuite est mesuré dans un repère carré : sans
@@ -166,13 +195,28 @@ const RushShader = {
       // vers le centre : l'image se creuse en entonnoir.
       vec2 origin = uCentre + away * (1.0 + STRETCH * amount);
 
+      // Deux bruits indépendants, retirés à chaque image : l'un décale les
+      // prises, l'autre grène le résultat.
+      float jitter = hash(gl_FragCoord.xy + uTime * 61.0);
+      float speck  = hash(floor(gl_FragCoord.xy / uGrainScale) - uTime * 43.0);
+
       vec3 sum = vec3(0.0);
       for (int i = 0; i < TAPS; i++) {
-        float k = float(i) / float(TAPS - 1);
+        // Le pas est décalé d'un bruit propre au pixel : avec dix prises
+        // seulement, un pas régulier laisserait dix copies fantômes bien
+        // lisibles le long de la traînée. Décalées d'un pixel à l'autre, elles
+        // se fondent en un flou continu — le bruit sert ici de finesse.
+        float k = (float(i) + jitter) / float(TAPS);
         sum += texture2D(tDiffuse, origin - away * amount * TRAIL * k).rgb;
       }
 
-      gl_FragColor = vec4(sum / float(TAPS), 1.0);
+      // Puis le grain proprement dit : une pellicule qui monte avec la ruée et
+      // avec l'éloignement au point de fuite, comme la traînée. Au centre,
+      // l'image reste franche.
+      vec3 colour = sum / float(TAPS);
+      colour += (speck - 0.5) * uGrain * amount;
+
+      gl_FragColor = vec4(colour, 1.0);
     }
   `,
 }
@@ -236,7 +280,14 @@ export class CelPipeline {
     this.rushPass.enabled = strength > 0.002
     if (!this.rushPass.enabled) return
     this.rushPass.uniforms.uStrength.value = strength
+    this.rushPass.uniforms.uGrain.value = GRAIN.amount
+    this.rushPass.uniforms.uGrainScale.value = Math.max(1, GRAIN.size)
     if (centre) this.rushPass.uniforms.uCentre.value.copy(centre)
+  }
+
+  /** Fait avancer le grain de la ruée. `time` en secondes. */
+  setTime(time) {
+    this.rushPass.uniforms.uTime.value = time
   }
 
   render() {

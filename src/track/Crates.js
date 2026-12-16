@@ -30,12 +30,29 @@ const HOVER = 0.6
 /** Amplitude et vitesse du flottement vertical. */
 const BOB = 0.42
 const BOB_RATE = 1.5
+/** Durée de l'éclatement, en secondes. */
+const POP = 0.34
 /** Rayon de ramassage, dans le plan du circuit. */
 const PICKUP = (SIZE + 2.2) / 2
+/**
+ * Anticipation du ramassage, en secondes de trajet. Réglable à chaud depuis le
+ * lil-GUI, avec l'ampleur de la gerbe : les deux se jugent ensemble.
+ *
+ * La caisse ne saute pas quand le kart la touche, mais un peu avant qu'il n'y
+ * soit : à pleine vitesse, le kart couvre une douzaine de mètres pendant que
+ * la gerbe se déploie, et l'éclatement se jouait donc derrière lui, hors
+ * champ. Déclenché en avance, il a le temps de s'ouvrir devant la caméra, et
+ * le kart le traverse au lieu de le semer.
+ *
+ * C'est une durée et non une distance : à l'arrêt l'anticipation est nulle et
+ * la caisse se prend au contact, comme avant.
+ */
+export const CRATES = {
+  lead: 0.55,
+}
 /** Débattement latéral des caisses. Toujours sous le rayon de ramassage. */
 const REACH = PICKUP - 0.6
-/** Durée de l'éclatement, puis de l'absence avant la réapparition. */
-const POP = 0.34
+/** Absence de la caisse avant sa réapparition, en secondes. */
 const RESPAWN = 7
 /**
  * Gerbes d'éclats tenues en réserve. Deux caisses ne sautent jamais en même
@@ -118,17 +135,20 @@ export class Crates {
    *
    * @param {THREE.Vector3} kart position du kart
    * @param {number} dt
+   * @param {THREE.Vector3} forward direction de marche, unitaire
+   * @param {number} speed vitesse du kart, en m/s
    * @returns {string|null} la livrée délivrée pendant cette image, s'il y en a
    */
-  update(kart, dt) {
+  update(kart, dt, forward, speed = 0) {
     this.time += dt
     let taken = null
+    const lead = Math.max(0, speed) * CRATES.lead
 
     for (const burst of this.bursts) burst.update(dt)
 
     for (const crate of this.crates) {
       if (crate.state === 'idle') {
-        if (!taken && this._reached(crate, kart)) {
+        if (!taken && this._reached(crate, kart, forward, lead)) {
           crate.state = 'popping'
           crate.timer = 0
           taken = crate.livery
@@ -152,11 +172,29 @@ export class Crates {
     this.burst = (this.burst + 1) % this.bursts.length
   }
 
-  /** Le kart est-il dans la caisse ? Test cylindrique : le tracé est plat. */
-  _reached(crate, kart) {
+  /**
+   * Le kart est-il sur le point d'entrer dans la caisse ?
+   *
+   * Le test est un cylindre couché le long de la marche, et non une sphère :
+   * la caisse doit être devant, dans l'axe, et à portée — le `lead` avance
+   * son bord avant d'autant de mètres que le kart en couvrira pendant
+   * l'explosion. Une caisse qu'on vient de dépasser, elle, est hors du
+   * cylindre par l'arrière et ne peut plus se déclencher.
+   */
+  _reached(crate, kart, forward, lead) {
     const dy = Math.abs(crate.mesh.position.y - kart.y)
     if (dy > SIZE) return false
-    return Math.hypot(crate.mesh.position.x - kart.x, crate.mesh.position.z - kart.z) < PICKUP
+
+    const dx = crate.mesh.position.x - kart.x
+    const dz = crate.mesh.position.z - kart.z
+    // Sans direction de marche, on retombe sur le simple test de distance.
+    if (!forward) return Math.hypot(dx, dz) < PICKUP
+
+    const along = dx * forward.x + dz * forward.z
+    if (along < -PICKUP || along > PICKUP + lead) return false
+    // Écart au rail de marche : ce qui reste une fois la composante avant
+    // retirée.
+    return Math.hypot(dx - along * forward.x, dz - along * forward.z) < PICKUP
   }
 
   /**

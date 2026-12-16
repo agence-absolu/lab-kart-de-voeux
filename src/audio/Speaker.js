@@ -12,16 +12,22 @@ export const AUDIO = {
   silenceAt: 55,
   /**
    * Transposition maximale en approche, en rapport de fréquence. La borne
-   * grave est sa réciproque : s'éloigner descend d'autant que s'approcher
-   * monte.
+   * grave est sa réciproque — et c'est aussi ce que donne la formule, qui est
+   * ici linéaire : s'éloigner descend exactement d'autant que s'approcher
+   * monte. Ce n'est donc qu'un garde-fou, pas la forme de l'effet.
    */
   pitchMax: 1.07,
   /**
-   * Célérité du son retenue pour l'effet Doppler, en m/s. Très en dessous des
-   * 343 m/s réels : à l'allure d'un kart, le vrai décalage serait inaudible.
+   * Exagération du Doppler. 1 est la physique ; au-delà, on triche. À
+   * l'allure d'un kart, le vrai décalage serait inaudible — d'où ce facteur,
+   * qui est la bonne façon de doser l'effet : on multiplie la vitesse, on ne
+   * touche pas à la célérité du son.
    */
-  soundSpeed: 110,
+  dopplerLevel: 3.1,
 }
+
+/** Célérité du son dans l'air, en m/s. Physique : ce n'est pas un réglage. */
+const SOUND_SPEED = 343
 
 let worklet = null
 
@@ -58,6 +64,13 @@ export async function prepareDoppler(context) {
  *
  * Web Audio a retiré le Doppler de son `PannerNode` ; on le refait donc, et on
  * neutralise aussi l'atténuation du panner pour ne pas la compter deux fois.
+ *
+ * La formule générale, `f' = f (c + v_auditeur) / (c − v_source)`, se réduit
+ * ici : les panneaux ne bougent pas, seul l'auditeur se déplace. Il ne reste
+ * que le numérateur, `f'/f = 1 − v_radiale / c` — linéaire, donc symétrique
+ * et sans dénominateur qui puisse s'annuler. Prendre l'autre branche, celle
+ * de la source mobile, exagérerait l'approche et demanderait de brider la
+ * vitesse pour éviter que le rapport ne change de signe.
  */
 export class Speaker {
   /**
@@ -68,9 +81,9 @@ export class Speaker {
   constructor(listener, host, element) {
     this.listener = listener
     this.element = element
-    this.distance = null
     this.radial = 0
     this.active = false
+    this._axis = new THREE.Vector3()
 
     const context = listener.context
 
@@ -107,7 +120,6 @@ export class Speaker {
     this.active = on
     if (!on) {
       this.audio.setVolume(0)
-      this.distance = null
       this.radial = 0
     }
   }
@@ -116,8 +128,9 @@ export class Speaker {
    * @param {number} dt
    * @param {THREE.Vector3} ear position de l'auditeur, en coordonnées monde
    * @param {THREE.Vector3} here position de la source
+   * @param {THREE.Vector3} velocity vitesse de l'auditeur, en m/s monde
    */
-  update(dt, ear, here) {
+  update(dt, ear, here, velocity) {
     const distance = ear.distanceTo(here)
 
     // Niveau : décroissance douce près du panneau, franche en s'éloignant.
@@ -125,18 +138,22 @@ export class Speaker {
     const fade = THREE.MathUtils.clamp((AUDIO.silenceAt - distance) / span, 0, 1)
     this.audio.setVolume(this.active ? Math.pow(fade, 1.8) : 0)
 
-    // Vitesse radiale : positive quand on s'éloigne, donc son plus grave. Elle
-    // est lissée, sinon le moindre soubresaut de `dt` s'entendrait.
-    const raw = this.distance === null || dt <= 0 ? 0 : (distance - this.distance) / dt
-    this.distance = distance
-    this.radial += (raw - this.radial) * Math.min(1, dt * 8)
+    // Vitesse radiale : la vitesse de l'auditeur projetée sur l'axe qui le
+    // relie au panneau, positive quand on s'éloigne, donc son plus grave.
+    // Projeter plutôt que dériver la distance évite de soustraire deux
+    // longueurs voisines — à trente mètres, un pas de frame en fait varier
+    // quelques centimètres, et le bruit du quotient s'entendrait.
+    let raw = 0
+    if (distance > 1e-3) {
+      this._axis.subVectors(here, ear).divideScalar(distance)
+      raw = -velocity.dot(this._axis)
+    }
+    // Il reste à lisser : l'auditeur est porté par la caméra, qui a son propre
+    // ressort et ne se déplace donc pas d'un trait parfaitement régulier.
+    this.radial += (raw - this.radial) * Math.min(1, dt * 25)
 
-    // La vitesse radiale est bornée avant la division : au-delà de la
-    // célérité retenue, le rapport changerait de signe et un rapprochement
-    // très rapide se mettrait à sonner grave.
-    const radial = Math.max(this.radial, -0.8 * AUDIO.soundSpeed)
     const shift = THREE.MathUtils.clamp(
-      AUDIO.soundSpeed / (AUDIO.soundSpeed + radial),
+      1 - (this.radial * AUDIO.dopplerLevel) / SOUND_SPEED,
       1 / AUDIO.pitchMax, AUDIO.pitchMax,
     )
     if (this.ratio) this.ratio.setTargetAtTime(shift, this.listener.context.currentTime, 0.05)
